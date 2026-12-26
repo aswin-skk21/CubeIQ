@@ -6,22 +6,23 @@ function App() {
     const [moves, setMoves] = useState([]);
 
     function handleMove(move) {
-    // TODO: Append the new move to React state
-    
+        setMoves(prevMoves => [...prevMoves, move]);
     }
 
     function handleConnect() {
-        // TODO: Call connectCube and pass handleMove as a callback
+        connectCube(handleMove)
     }
 
     return (
         <div>
             <h1>CubeIQ</h1>
-            <button onClick={connectCube}>
+            <button onClick={handleConnect}>
                 Connect Cube
             </button>
 
-            <CubeViewer />
+            <CubeViewer moves={moves} />
+            <p>Move count: {moves.length}</p>
+            <p>{moves.join(" ")}</p>
         </div>
     );
 }
