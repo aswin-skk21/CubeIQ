@@ -3,8 +3,9 @@ import { updateCubeState, getCubeState, isSolved } from './cubeState';
 
 let connection = null;
 let moves = []
-export async function connectCube(onMove) {
+export async function connectCube(onMove, onSolved) {
     connection = await connectGanCube(provideMacAddress);
+    let wasSolved = null;
     
     connection.events$.subscribe((event) => {
         if (event.type === "MOVE") {
@@ -15,7 +16,12 @@ export async function connectCube(onMove) {
         else if (event.type === "FACELETS") {
             updateCubeState(event);
             console.log("Facelets updated:", getCubeState());
-            console.log("Is solved:", isSolved());
+            const solved = isSolved();
+            console.log("Is solved:", solved);
+            if (wasSolved === false && solved) {
+                onSolved();
+            }
+            wasSolved = solved;
         }
     });
 
