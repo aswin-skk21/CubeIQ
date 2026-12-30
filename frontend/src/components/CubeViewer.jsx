@@ -24,7 +24,7 @@ export default function CubeViewer({moves}) {
     
     useEffect(() => {    
         console.log(moves);
-        console.log(playerRef.current); 
+        console.log(playerRef.current);         
         if (playerRef.current) {
             playerRef.current.alg = moves.join(" ");
             playerRef.current.timestamp = "end";

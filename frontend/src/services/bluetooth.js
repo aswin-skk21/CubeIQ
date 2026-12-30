@@ -1,5 +1,5 @@
 import { connectGanCube } from 'gan-web-bluetooth';
-import { updateCubeState, getCubeState } from './cubeState';
+import { updateCubeState, getCubeState, isSolved } from './cubeState';
 
 let connection = null;
 let moves = []
@@ -15,6 +15,7 @@ export async function connectCube(onMove) {
         else if (event.type === "FACELETS") {
             updateCubeState(event);
             console.log("Facelets updated:", getCubeState());
+            console.log("Is solved:", isSolved());
         }
     });
 
@@ -28,9 +29,9 @@ async function provideMacAddress(device, isFallbackCall) {
     if (isFallbackCall) {
         const address = prompt("Enter your MAC Address");
         console.log(`MAC Address: ${address}`);
+        return address;
     }
     else {
         return null;
     }
-    return address;
 }
