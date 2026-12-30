@@ -35,3 +35,7 @@ async function provideMacAddress(device, isFallbackCall) {
         return null;
     }
 }
+
+export function resetMoves() {
+    moves = [];
+}
