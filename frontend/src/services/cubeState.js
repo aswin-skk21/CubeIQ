@@ -1,20 +1,13 @@
-let facelets = null;
+export const SOLVED_FACELETS = 'UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB';
 
-export function updateCubeState(event) {
-    if (event.type === "FACELETS") {
-        facelets = event.facelets;
-    }
+export function isReportedSolved(facelets) {
+  return facelets === SOLVED_FACELETS;
 }
 
-export function getCubeState() {
-    return facelets;
+export function advancePattern(pattern, move) {
+  return pattern.applyMove(move);
 }
 
-export function isSolved() {
-    // TODO: Compare facelets against the solved state
-    if (facelets === null) {
-        return false;
-    }
-    const solvedState = "UUUUUUUUURRRRRRRRRFFFFFFFFFDDDDDDDDDLLLLLLLLLBBBBBBBBB";
-    return facelets === solvedState;
+export function samePattern(a, b) {
+  return Boolean(a && b && a.isIdentical(b));
 }

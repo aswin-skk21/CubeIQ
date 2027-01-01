@@ -1,16 +1,18 @@
-# React + Vite
+# CubeIQ smart cube timer
 
-This template provides a minimal setup to get React working in Vite with HMR and some Oxlint rules.
+React, JavaScript, Vite, `gan-web-bluetooth`, and `cubing.js`. Run `npm install`, then `npm run dev` in a browser with Web Bluetooth support. Use a secure origin (localhost works).
 
-Currently, two official plugins are available:
+## Session flow
 
-- [@vitejs/plugin-react](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react) uses [Oxc](https://oxc.rs)
-- [@vitejs/plugin-react-swc](https://github.com/vitejs/vite-plugin-react/blob/main/packages/plugin-react-swc) uses [SWC](https://swc.rs/)
+1. Connect a GAN cube. If the library cannot read its MAC address, the existing prompt asks for it.
+2. Solve the physical cube and select **Synchronize**. A solved `FACELETS` response establishes the local baseline. A solved response on initial connection also synchronizes automatically.
+3. Follow the generated scramble. The timer arms only when incremental cube state matches the target state.
+4. The next move starts the timer. The move that restores the solved state finishes it. A new scramble is generated automatically; the previous time stays on screen until the next solve starts.
 
-## React Compiler
+`src/services/session.js` owns the phase transitions and processes Bluetooth events synchronously in order. It stores scramble and solve moves separately, deduplicates serials, buffers moves while a new scramble is generated, and requires synchronization after a serial gap or disconnect. `src/services/bluetooth.js` owns one connection and subscription. `src/services/history.js` stores solves in localStorage and exports JSON. `src/services/stats.js` computes statistics. React renders snapshots and the live clock. The 3D viewer appends accepted moves and resets when a new cycle or manual synchronization begins.
 
-The React Compiler is not enabled on this template because of its impact on dev & build performances. To add it, see [this documentation](https://react.dev/learn/react-compiler/installation).
+The 3D cube represents locally reconstructed moves. The cube report is a separate `FACELETS` signal. A contradiction between their solved statuses raises a state warning; it does not establish full sticker-by-sticker equality for unsolved positions. Timing uses cube timestamps when both endpoints are reliable, then per-move host telemetry timestamps, then browser timestamps. Each saved move retains all supplied timestamps and each solve retains the raw Bluetooth events received during that cycle.
 
-## Expanding the Oxlint configuration
+## Checks
 
-If you are developing a production application, we recommend using TypeScript with type-aware lint rules enabled. Check out the [TS template](https://github.com/vitejs/vite/tree/main/packages/create-vite/template-react-ts) for information on how to integrate TypeScript and Oxlint's TypeScript related rules in your project.
+Run `npm test`, `npm run lint`, and `npm run build`. Automated tests simulate moves and telemetry, not physical hardware. Hardware timing and connectivity should be verified with your GAN i Carry 4.
