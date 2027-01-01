@@ -4,6 +4,7 @@ import { connectCube, disconnectCube, requestFacelets } from './services/bluetoo
 import { loadSolves, saveSolves, exportSolves } from './services/history';
 import { generateScramble, getPuzzle } from './services/scramble';
 import { CubeSession } from './services/session';
+import { isTimingEligible } from './services/timing';
 import { formatTime, getStats } from './services/stats';
 import './App.css';
 
@@ -38,6 +39,7 @@ function App() {
         solvesRef.current = updated;
         try { saveSolves(updated); } catch { setMessage('Storage is full. Export your solves now.'); }
         setSolves(updated);
+        if (!isTimingEligible(solve)) setMessage('Solve saved, but timing is unverified; excluded from ranked statistics.');
         nextScramble(session);
       });
       sessionRef.current = session;
@@ -63,11 +65,11 @@ function App() {
       await connectCube(event => {
         const session = sessionRef.current;
         const wasPending = session?.pendingSync;
-        session?.receive(event);
+        const result = session?.receive(event);
         if (event.type === 'FACELETS' && wasPending) {
-          if (session.needsSync) {
+          if (result?.syncResult !== 'synchronized') {
             setConfirmSync(true);
-            setMessage('The cube reports an unsolved state. If your physical cube is solved, confirm below to synchronize.');
+            setMessage('The cube did not provide a current solved state. If your physical cube is solved, confirm below to synchronize.');
           } else {
             setConfirmSync(false);
             setMessage('Synchronized with the solved cube.');
@@ -122,7 +124,7 @@ function App() {
   }
 
   const liveTime = view?.phase === 'SOLVING'
-    ? Math.max(0, clockNow - view.startBrowserTime) : (view?.lastTime ?? 0);
+    ? Math.max(0, clockNow - view.startBrowserTime) : (view?.lastTimingQuality ? view.lastTime : 0);
   return (
     <div className="app-shell">
       <header className="topbar">
@@ -145,7 +147,7 @@ function App() {
         <section className="stats-grid" aria-label="Statistics">
           {[['LATEST', stats.latest, 's'], ['PERSONAL BEST', stats.best, 's'], ['AVERAGE OF 5', stats.ao5, 's'], ['AVERAGE OF 12', stats.ao12, 's'], ['TOTAL SOLVES', stats.total, ''], ['LATEST TPS', stats.tps == null ? null : stats.tps.toFixed(2), '']].map(([label, value, unit]) => <div className="stat-card" key={label}><span>{label}</span><strong>{typeof value === 'number' && label !== 'TOTAL SOLVES' && label !== 'LATEST TPS' ? formatTime(value) : value ?? '—'}<small>{value != null && unit}</small></strong></div>)}
         </section>
-        <section className="history-card"><div className="history-head"><div><span className="eyebrow">THE RECORD</span><h2>Solve history</h2></div><button className="secondary" onClick={handleExport} disabled={!solves.length}>Export JSON</button></div>{!solves.length ? <p className="empty">Your completed solves will appear here.</p> : <div className="history-list">{solves.map((solve, index) => <div className="history-row" key={solve.id}><span className="history-index">#{solves.length - index}</span><strong>{formatTime(solve.durationMs)}<small>s</small></strong><span className="history-date">{new Date(solve.date).toLocaleString()}</span><span className="history-moves">{solve.moveCount} HTM · {solve.qtmCount ?? '—'} QTM · {solve.tps.toFixed(2)} TPS</span><button className="delete" onClick={() => handleDelete(solve.id)} aria-label={`Delete solve ${solve.id}`}>Delete</button></div>)}</div>}</section>
+        <section className="history-card"><div className="history-head"><div><span className="eyebrow">THE RECORD</span><h2>Solve history</h2></div><button className="secondary" onClick={handleExport} disabled={!solves.length}>Export JSON</button></div>{!solves.length ? <p className="empty">Your completed solves will appear here.</p> : <div className="history-list">{solves.map((solve, index) => <div className="history-row" key={solve.id}><span className="history-index">#{solves.length - index}</span><strong>{formatTime(solve.durationMs)}<small>{solve.durationMs != null ? 's' : ''}</small></strong><span className="history-date">{new Date(solve.date).toLocaleString()}</span><span className="history-moves">{solve.moveCount} HTM · {solve.qtmCount ?? '—'} QTM · {isTimingEligible(solve) ? solve.tps.toFixed(2) : '—'} TPS{!isTimingEligible(solve) && ' · Unranked timing'}</span><button className="delete" onClick={() => handleDelete(solve.id)} aria-label={`Delete solve ${solve.id}`}>Delete</button></div>)}</div>}</section>
       </main>
     </div>
   );

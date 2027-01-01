@@ -14,3 +14,14 @@ test('latest, best, total and TPS', () => {
   assert.deepEqual(getStats([]), { latest: null, best: null, ao5: null, ao12: null, total: 0, tps: null });
   assert.equal(getStats([{ durationMs: 5000, tps: 4 }]).best, 5000);
 });
+
+test('invalid and unverified estimates are excluded from ranked statistics', () => {
+  const solves = [{ durationMs: null, timingQuality: 'invalid' }, { durationMs: 1, timingQuality: 'browser-estimate' },
+    { durationMs: 2, timingQuality: 'host-estimate' }, { durationMs: 12000, timingQuality: 'device', tps: 5 },
+    { durationMs: 0 }, { durationMs: 13000 }];
+  const stats = getStats(solves);
+  assert.equal(stats.best, 12000);
+  assert.equal(stats.latest, 12000);
+  assert.equal(stats.total, 6);
+  assert.equal(stats.ao5, null);
+});

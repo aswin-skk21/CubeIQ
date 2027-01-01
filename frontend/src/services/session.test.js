@@ -84,7 +84,7 @@ test('consecutive solves retain the previous time until next solve starts', asyn
   move(session, "R'", 2);
   assert.equal(solves.length, 1);
   session.newScramble('U');
-  assert.equal(session.lastTime, 0);
+  assert.equal(session.lastTime, null);
   move(session, 'U', 3);
   assert.equal(session.phase, 'READY');
   move(session, "U'", 4);
@@ -193,6 +193,7 @@ test('recovered moves fall back to the browser clock when telemetry clocks repea
   session.receive({ type: 'MOVE', move: "R'", serial: 4, timestamp: 1000, localTimestamp: null, cubeTimestamp: null });
   assert.equal(solves.length, 1);
   assert.equal(solves[0].timingClock, 'browserTimestamp');
+  assert.equal(solves[0].timingQuality, 'browser-estimate');
 });
 
 test('accepts consecutive serials over the eight-bit boundary', async () => {
@@ -247,4 +248,47 @@ test('solve stores HTM and QTM while preserving each Bluetooth event', async () 
   assert.equal(solves[0].qtmCount, 2);
   assert.equal(solves[0].moves.length, 2);
   assert.equal(solves[0].rawTelemetry.length, 5);
+});
+
+test('unsolved response to manual sync never reports success', async () => {
+  const { session } = await setup('R');
+  move(session, 'R', 1);
+  session.requestSync();
+  const result = session.receive({ type: 'FACELETS', facelets: 'unsolved', serial: 1 });
+  assert.equal(result.syncResult, 'confirmation-required');
+  assert.equal(session.needsSync, true);
+  assert.equal(session.phase, 'SCRAMBLING');
+});
+
+test('manual sync does not rewind serial after a stale facelets report', async () => {
+  const { session } = await setup('R');
+  move(session, 'U', 1);
+  move(session, "U'", 2);
+  session.requestSync();
+  const result = session.receive({ type: 'FACELETS', facelets: SOLVED_FACELETS, serial: 1 });
+  assert.equal(result.syncResult, 'confirmation-required');
+  assert.equal(session.sync(undefined, { confirmedSolved: true }), true);
+  assert.equal(session.lastSerial, 2);
+  move(session, 'R', 3);
+  assert.equal(session.needsSync, false);
+  assert.equal(session.phase, 'READY');
+});
+
+test('reconnect clears serial state from previous connection', async () => {
+  const { session } = await setup('R');
+  move(session, 'U', 1);
+  session.disconnect();
+  session.requestSync();
+  assert.equal(session.receive({ type: 'FACELETS', facelets: SOLVED_FACELETS, serial: 0 }).syncResult, 'synchronized');
+  move(session, 'R', 1);
+  assert.equal(session.phase, 'READY');
+});
+
+test('single-move solve preserves telemetry without recording zero time', async () => {
+  const { session, solves } = await setup('R');
+  move(session, 'R', 1);
+  move(session, "R'", 2);
+  assert.equal(solves[0].durationMs, null);
+  assert.equal(solves[0].timingQuality, 'invalid');
+  assert.equal(solves[0].moves.length, 1);
 });

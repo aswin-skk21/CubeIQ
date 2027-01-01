@@ -18,3 +18,20 @@ test('corrupt stored data is ignored', () => {
   assert.deepEqual(loadSolves({ getItem: () => '{bad' }), []);
   assert.deepEqual(loadSolves({ getItem: () => '[{"id":"incomplete","durationMs":100}]' }), []);
 });
+
+test('corrupted entries do not hide valid history and are backed up', () => {
+  const valid = { id: 'good', durationMs: 9000, scramble: 'R', date: '2026-12-30', moves: [{ move: 'R' }], tps: 1 };
+  const invalid = { ...valid, id: 'bad', moves: [null] };
+  const data = new Map([['cubeiq.solves.v1', JSON.stringify([valid, invalid])]]);
+  const storage = { getItem: key => data.get(key), setItem: (key, value) => data.set(key, value) };
+  assert.deepEqual(loadSolves(storage).map(solve => solve.id), ['good']);
+  assert.deepEqual(JSON.parse(data.get('cubeiq.solves.quarantine.v1')), [invalid]);
+  assert.deepEqual(loadSolves(storage).map(solve => solve.id), ['good']);
+});
+
+test('failed quarantine prevents overwriting original corrupt history', () => {
+  const raw = '{bad';
+  const storage = { getItem: () => raw, setItem: key => { assert.notEqual(key, 'cubeiq.solves.v1'); throw new Error('quota'); } };
+  assert.deepEqual(loadSolves(storage), []);
+  assert.throws(() => saveSolves([], storage));
+});

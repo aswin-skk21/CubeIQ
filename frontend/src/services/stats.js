@@ -1,4 +1,7 @@
+import { isTimingEligible } from './timing.js';
+
 export function trimmedAverage(solves, count) {
+  solves = solves.filter(isTimingEligible);
   if (solves.length < count) return null;
   const times = solves.slice(0, count).map(solve => solve.durationMs);
   if (times.some(time => !Number.isFinite(time))) return null;
@@ -7,13 +10,14 @@ export function trimmedAverage(solves, count) {
 }
 
 export function getStats(solves) {
+  const ranked = solves.filter(isTimingEligible);
   return {
-    latest: solves[0]?.durationMs ?? null,
-    best: solves.length ? Math.min(...solves.map(solve => solve.durationMs)) : null,
+    latest: ranked[0]?.durationMs ?? null,
+    best: ranked.length ? Math.min(...ranked.map(solve => solve.durationMs)) : null,
     ao5: trimmedAverage(solves, 5),
     ao12: trimmedAverage(solves, 12),
     total: solves.length,
-    tps: solves[0]?.tps ?? null,
+    tps: ranked[0]?.tps ?? null,
   };
 }
 

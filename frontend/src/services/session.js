@@ -2,21 +2,20 @@ import { advancePattern, isReportedSolved, samePattern } from './cubeState.js';
 import { countMoves, notationFor } from './moves.js';
 import { advanceScrambleProgress, initialScrambleProgress, requiredUndo, scrambleTokens } from './scrambleTracker.js';
 
-const MAX_REASONABLE_DELTA = 60 * 60 * 1000;
-const rawEvent = event => ({ ...event, receivedAt: Date.now() });
+import { measureTiming } from './timing.js';
+const rawEvent = event => ({ ...event, receivedAt: event.receivedAt ?? Date.now() });
 const validTime = value => typeof value === 'number' && Number.isFinite(value) && value >= 0;
 const debug = (message, details) => console.debug('[CubeSession]', message, details);
 
-function durationBetween(first, last) {
-  // Packet timestamps repeat for recovered moves, so only use per-move clocks.
-  for (const field of ['cubeTimestamp', 'localTimestamp', 'browserTimestamp']) {
-    const start = first[field];
-    const end = last[field];
-    if (validTime(start) && validTime(end) && end > start && end - start <= MAX_REASONABLE_DELTA) {
-      return { durationMs: end - start, clock: field };
-    }
-  }
-  return { durationMs: 0, clock: 'browserTimestamp' };
+// Compare serials using the same rollover convention as the move stream.
+function serialDifference(next, previous) {
+  const modulus = Math.max(next, previous) > 255 ? 65536 : 256;
+  return { modulus, difference: (next - previous + modulus) % modulus };
+}
+function isOlderSerial(next, previous) {
+  if (!Number.isInteger(next) || !Number.isInteger(previous)) return false;
+  const { modulus, difference } = serialDifference(next, previous);
+  return difference > modulus / 2;
 }
 
 export class CubeSession {
@@ -40,6 +39,7 @@ export class CubeSession {
     this.manualSyncOverride = false;
     this.lastSerial = null;
     this.lastTime = null;
+    this.lastTimingQuality = null;
     this.cycle = 0;
     this.queuedEvents = [];
     this.emit();
@@ -54,7 +54,7 @@ export class CubeSession {
       undoMoves: requiredUndo(this.scrambleProgress),
       solveCounts: countMoves(this.solveMoves),
       displayMoves: [...this.visualMoves],
-      lastTime: this.lastTime, startBrowserTime: this.startBrowserTime,
+      lastTime: this.lastTime, lastTimingQuality: this.lastTimingQuality, startBrowserTime: this.startBrowserTime,
       reportedFacelets: this.reportedFacelets, discrepancy: this.discrepancy,
       needsSync: this.needsSync, generating: !this.target,
     };
@@ -94,14 +94,21 @@ export class CubeSession {
   sync(facelets = this.reportedFacelets, { confirmedSolved = false } = {}) {
     if (this.phase === 'SOLVING') { debug('sync rejected', 'solve in progress'); return false; }
     if (!confirmedSolved && !isReportedSolved(facelets)) { debug('sync rejected', 'facelets do not report solved'); return false; }
+    const latestMove = this.queuedEvents.reduce((latest, event) =>
+      Number.isInteger(event.serial) && !isOlderSerial(event.serial, latest) ? event.serial : latest, this.lastSerial);
+    const staleReport = isOlderSerial(this.reportedSerial, latestMove);
+    if (!confirmedSolved && staleReport) {
+      debug('sync rejected', 'facelets report is older than the latest move');
+      return false;
+    }
     debug('synchronized', { confirmedSolved, facelets, serial: this.reportedSerial });
     this.cycle += 1;
     this.pattern = this.solved;
     this.reportedFacelets = facelets;
     this.discrepancy = false;
     this.needsSync = false;
-    this.manualSyncOverride = confirmedSolved && !isReportedSolved(facelets);
-    this.lastSerial = Number.isInteger(this.reportedSerial) ? this.reportedSerial : this.lastSerial;
+    this.manualSyncOverride = confirmedSolved && (staleReport || !isReportedSolved(facelets));
+    this.lastSerial = Number.isInteger(this.reportedSerial) && !staleReport ? this.reportedSerial : latestMove;
     this.scrambleMoves = [];
     this.scrambleProgress = initialScrambleProgress();
     this.solveMoves = [];
@@ -118,6 +125,9 @@ export class CubeSession {
     this.needsSync = true;
     this.manualSyncOverride = false;
     this.pendingSync = false;
+    this.lastSerial = null;
+    this.reportedSerial = null;
+    this.reportedFacelets = null;
     this.queuedEvents = [];
     this.setPhase('SCRAMBLING', 'disconnected');
     this.emit();
@@ -126,6 +136,9 @@ export class CubeSession {
   requestSync() {
     if (this.phase === 'SOLVING') return false;
     this.pendingSync = true;
+    this.needsSync = true;
+    this.setPhase('SCRAMBLING', 'checking synchronization');
+    this.emit();
     return true;
   }
 
@@ -148,17 +161,20 @@ export class CubeSession {
       } else if (this.lastSerial != null && event.serial !== this.lastSerial) {
         debug('facelets serial differs from latest move; awaiting move stream', { reported: event.serial, latestMove: this.lastSerial });
       }
-      if ((this.pendingSync || (this.needsSync && this.scrambleMoves.length === 0 && this.solveMoves.length === 0)) && isReportedSolved(event.facelets)) {
-        this.sync(event.facelets);
+      const requested = this.pendingSync;
+      const automatic = this.needsSync && this.scrambleMoves.length === 0 && this.solveMoves.length === 0;
+      if ((requested || automatic) && isReportedSolved(event.facelets) && this.sync(event.facelets)) {
         this.telemetry.push(rawEvent(event));
-      } else {
-        this.pendingSync = false;
-        this.emit();
+        return { syncResult: 'synchronized' };
       }
-      return;
+      this.pendingSync = false;
+      this.emit();
+      return { syncResult: requested ? 'confirmation-required' : 'not-requested' };
     }
     if (event.type !== 'MOVE') { this.telemetry.push(rawEvent(event)); debug('received other event', event); return; }
     debug('received move', { move: event.move, serial: event.serial, phase: this.phase, needsSync: this.needsSync });
+    // Capture host time once at event ingress, even if replayed later.
+    event = { ...event, browserTimestamp: event.browserTimestamp ?? performance.now(), receivedAt: event.receivedAt ?? Date.now() };
     if (!this.target) {
       this.queuedEvents.push(event);
       debug('buffered move', 'waiting for next scramble');
@@ -167,8 +183,7 @@ export class CubeSession {
     this.telemetry.push(rawEvent(event));
     if (this.phase === 'FINISHED') { debug('discarded move', 'solve already finished'); return; }
     if (Number.isInteger(event.serial) && this.lastSerial != null) {
-      const modulus = Math.max(event.serial, this.lastSerial) > 255 ? 65536 : 256;
-      const difference = (event.serial - this.lastSerial + modulus) % modulus;
+      const { modulus, difference } = serialDifference(event.serial, this.lastSerial);
       if (difference === 0) { debug('discarded move', 'duplicate serial'); return; }
       if (difference > modulus / 2) { debug('discarded move', 'stale serial'); return; }
       if (difference > 1) {
@@ -187,8 +202,8 @@ export class CubeSession {
       cubeTimestamp: validTime(event.cubeTimestamp) ? event.cubeTimestamp : null,
       localTimestamp: validTime(event.localTimestamp) ? event.localTimestamp : null,
       timestamp: validTime(event.timestamp) ? event.timestamp : null,
-      browserTimestamp: performance.now(),
-      date: new Date().toISOString(),
+      browserTimestamp: event.browserTimestamp,
+      date: new Date(event.receivedAt).toISOString(),
     };
     this.pattern = next;
     this.visualMoves.push(move);
@@ -210,14 +225,16 @@ export class CubeSession {
       this.solveMoves.push(move);
       if (samePattern(next, this.solved) && this.solveMoves.length > 0) {
         this.setPhase('FINISHED', 'solved state reached');
-        const timing = durationBetween(this.solveMoves[0], move);
+        const timing = measureTiming(this.solveMoves);
         const counts = countMoves(this.solveMoves);
         this.lastTime = timing.durationMs;
+        this.lastTimingQuality = timing.timingQuality;
         const solve = {
           id: globalThis.crypto?.randomUUID?.() ?? `${Date.now()}-${Math.random()}`,
           scramble: this.scramble,
           durationMs: timing.durationMs,
           timingClock: timing.clock,
+          timingQuality: timing.timingQuality,
           date: new Date().toISOString(),
           moves: [...this.solveMoves],
           moveCount: counts.htm,
